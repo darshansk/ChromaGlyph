@@ -1,0 +1,6 @@
+{
+  "name": "ChromaGlyph",
+  "description": "Multi-colored ASCII animation engine with real-time procedural shaders, frame-by-frame editor, media converter, and ANSI/WebM export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
