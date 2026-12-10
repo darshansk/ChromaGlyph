@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS: EngineSettings = {
   charsetId: 'standard',
   customCharset: ' .:-=+*#%@',
   bgColor: '#07090e',
+  ditherMode: 'none',
 };
 
 const DEFAULT_PAINT: PaintToolState = {

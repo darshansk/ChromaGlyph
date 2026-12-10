@@ -22,6 +22,54 @@ type SnippetTab = 'node' | 'tools' | 'mcp' | 'cli';
 
 const AGENT_STATES: AgentState[] = ['idle', 'thinking', 'tool_use', 'streaming', 'success', 'error'];
 
+const PROMO_ASSETS = [
+  {
+    slug: '01-torus-thinking',
+    title: '3D Torus · Aurora',
+    description: 'Z-buffered 3D rotating torus mapped to the Aurora Borealis spectrum.',
+  },
+  {
+    slug: '02-plasma-prism',
+    title: 'Chromatic Plasma · Blocks',
+    description: 'Multi-octave sine interference rendered with shaded block glyphs.',
+  },
+  {
+    slug: '03-digital-rain-streaming',
+    title: 'Digital Rain · Bioluminescent',
+    description: 'Cascading TrueColor glyph streams with bright leading heads.',
+  },
+  {
+    slug: '04-spiral-nebula-infrared',
+    title: 'Spiral Nebula · Infrared',
+    description: 'Logarithmic starfield arms rendered in geometric symbols.',
+  },
+  {
+    slug: '05-dither-waves',
+    title: 'Dither Waves · Aurora',
+    description: 'Domain-warped FBM wave contours with 8×8 Bayer ordered dithering.',
+  },
+  {
+    slug: '06-dither-checkout',
+    title: 'Dither Checkout · Aurora',
+    description: 'Form submission & confirmation card with an in-card Bayer dither wave indicator.',
+  },
+  {
+    slug: '07-dither-checkout-deploy',
+    title: 'Dither Deploy · Spectrum Prism',
+    description: 'Production release card transitioning via an in-card 8×8 Bayer dither wave.',
+  },
+  {
+    slug: '08-dither-checkout-pass',
+    title: 'Dither Boarding Pass · Solar Flare',
+    description: 'Flight boarding pass issuance with 4×4 Bayer geometric star dithering.',
+  },
+  {
+    slug: '09-dither-checkout-api',
+    title: 'Dither Cloud Vault · Infrared',
+    description: 'API key provisioning card with classic ASCII density Bayer wave sweep.',
+  },
+];
+
 export function AgentSdkView({ settings, shaderId, onApplyAgentState }: AgentSdkViewProps) {
   const [activeState, setActiveState] = useState<AgentState>('thinking');
   const [autoCycle, setAutoCycle] = useState<boolean>(false);
@@ -112,7 +160,11 @@ const engine = createAsciiEngine({
   shader: '${shaderId}',
   paletteId: '${settings.paletteId}',
   charsetId: '${settings.charsetId}',
-  colorMapping: '${settings.colorMapping}',
+  colorMapping: '${settings.colorMapping}',${
+    settings.ditherMode && settings.ditherMode !== 'none'
+      ? `\n  ditherMode: '${settings.ditherMode}',`
+      : ''
+  }
   cols: ${settings.cols},
   rows: ${settings.rows},
   fps: ${settings.fps},
@@ -415,6 +467,77 @@ npx tsx bin/chromaglyph.ts --state ${activeState} --label "${currentPreset.label
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+
+        {/* Twitter / X Promo Media Kit */}
+        <div className="rounded-xl border border-slate-800 bg-[#121721] p-5 space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-800 pb-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Social Media Kit (1280 × 720 · Twitter/X Ready)
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                ChromaGlyph shader & Dither Checkout animations rendered directly from the headless core.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleCopy(
+                  'tweet-copy',
+                  'Built ChromaGlyph — a zero-dependency multi-colored ASCII animation engine for AI agents, terminal CLIs, MCP servers, and React apps.\n\nSupports 24-bit TrueColor ANSI, SVG, HTML, WebM/MP4, and semantic agent states (thinking, tool_use, streaming).'
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0B0E14] hover:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap self-start sm:self-auto"
+            >
+              {copiedId === 'tweet-copy' ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 text-sky-400" />
+              )}
+              <span>{copiedId === 'tweet-copy' ? 'Copied Caption' : 'Copy Post Caption'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            {PROMO_ASSETS.map((asset) => (
+              <div
+                key={asset.slug}
+                className="rounded-lg border border-slate-800 bg-[#0B0E14] overflow-hidden flex flex-col"
+              >
+                <div className="aspect-video w-full bg-[#07090e] overflow-hidden">
+                  <video
+                    src={`/promo/${asset.slug}.mp4`}
+                    poster={`/promo/${asset.slug}.png`}
+                    autoPlay
+                    loop
+                    muted
+                    playsInline
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="p-4 flex flex-col gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-100">{asset.title}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-400">{asset.description}</div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(['mp4', 'gif', 'png', 'svg'] as const).map((ext) => (
+                      <a
+                        key={ext}
+                        href={`/promo/${asset.slug}.${ext}`}
+                        download={`${asset.slug}.${ext}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-[#121721] hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-mono uppercase text-slate-200 transition-colors"
+                      >
+                        <Download className="h-3 w-3 text-sky-400" />
+                        <span>{ext}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>

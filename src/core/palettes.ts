@@ -218,3 +218,47 @@ export function resolveCharset(charsetId: string, customCharset: string): string
   }
   return CHARSET_PRESETS.find((c) => c.id === charsetId)?.chars ?? CHARSET_PRESETS[0].chars;
 }
+
+const BAYER_4X4 = [
+  0, 8, 2, 10,
+  12, 4, 14, 6,
+  3, 11, 1, 9,
+  15, 7, 13, 5,
+];
+
+const BAYER_8X8 = [
+  0, 32, 8, 40, 2, 34, 10, 42,
+  48, 16, 56, 24, 50, 18, 58, 26,
+  12, 44, 4, 36, 14, 46, 6, 38,
+  60, 28, 52, 20, 62, 30, 54, 22,
+  3, 35, 11, 43, 1, 33, 9, 41,
+  51, 19, 59, 27, 49, 17, 57, 25,
+  15, 47, 7, 39, 13, 45, 5, 37,
+  63, 31, 55, 23, 61, 29, 53, 21,
+];
+
+export function bayerThreshold(col: number, row: number, size: 4 | 8 = 8): number {
+  if (size === 4) {
+    const x = ((col % 4) + 4) % 4;
+    const y = ((row % 4) + 4) % 4;
+    return (BAYER_4X4[y * 4 + x] + 0.5) / 16;
+  }
+  const x = ((col % 8) + 8) % 8;
+  const y = ((row % 8) + 8) % 8;
+  return (BAYER_8X8[y * 8 + x] + 0.5) / 64;
+}
+
+export function applyOrderedDither(
+  lum: number,
+  col: number,
+  row: number,
+  mode: 'none' | 'bayer4' | 'bayer8' = 'none',
+  levels = 4
+): number {
+  if (mode === 'none') return lum;
+  const threshold = bayerThreshold(col, row, mode === 'bayer4' ? 4 : 8);
+  const steps = Math.max(2, Math.min(6, levels));
+  const scaled = Math.max(0, Math.min(1, lum)) * steps;
+  const quantized = Math.floor(scaled + threshold) / steps;
+  return Math.max(0, Math.min(1, quantized));
+}

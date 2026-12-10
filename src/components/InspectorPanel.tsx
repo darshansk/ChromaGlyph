@@ -1,5 +1,5 @@
 import { CHARSET_PRESETS, PALETTES } from '../core/palettes';
-import { CellFillMode, ColorMappingMode, EngineSettings } from '../core/types';
+import { CellFillMode, ColorMappingMode, DitherMode, EngineSettings } from '../core/types';
 
 interface InspectorPanelProps {
   settings: EngineSettings;
@@ -19,6 +19,12 @@ const FILL_MODES: Array<{ id: CellFillMode; label: string }> = [
   { id: 'foreground', label: 'Glyph' },
   { id: 'tinted-bg', label: 'Tinted' },
   { id: 'inverted', label: 'Block' },
+];
+
+const DITHER_MODES: Array<{ id: DitherMode; label: string }> = [
+  { id: 'none', label: 'Off' },
+  { id: 'bayer4', label: '4×4 Bayer' },
+  { id: 'bayer8', label: '8×8 Bayer' },
 ];
 
 export function InspectorPanel({ settings, onUpdate, onGridResize }: InspectorPanelProps) {
@@ -123,6 +129,29 @@ export function InspectorPanel({ settings, onUpdate, onGridResize }: InspectorPa
                 {m.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div>
+          <span className="text-xs font-semibold text-slate-300 block mb-2">Ordered Dithering</span>
+          <div className="grid grid-cols-3 gap-1">
+            {DITHER_MODES.map((m) => {
+              const active = (settings.ditherMode ?? 'none') === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onUpdate({ ditherMode: m.id })}
+                  className={`rounded-md py-1.5 px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-slate-800 text-sky-300 ring-1 ring-sky-400/40'
+                      : 'bg-[#0B0E14] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

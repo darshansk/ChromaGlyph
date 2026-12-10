@@ -13,3 +13,5 @@ export declare function rotateHue(rgb: RGB, degrees: number): RGB;
 export declare function samplePalette(stops: string[], t: number, hueShift?: number): RGB;
 export declare function resolvePaletteStops(paletteId: string, customStops: string[]): string[];
 export declare function resolveCharset(charsetId: string, customCharset: string): string;
+export declare function bayerThreshold(col: number, row: number, size?: 4 | 8): number;
+export declare function applyOrderedDither(lum: number, col: number, row: number, mode?: 'none' | 'bayer4' | 'bayer8', levels?: number): number;

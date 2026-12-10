@@ -52,6 +52,8 @@ export function createAsciiEngine(options: AsciiEngineOptions = {}): AsciiEngine
     charsetId: options.charsetId ?? preset?.charsetId ?? 'standard',
     customCharset: options.customCharset ?? ' .:-=+*#%@',
     bgColor: options.bgColor ?? '#07090e',
+    ditherMode: options.ditherMode ?? 'none',
+    checkoutScenario: options.checkoutScenario ?? 'payment',
   };
 
   const ctx: ShaderContext = createShaderContext();

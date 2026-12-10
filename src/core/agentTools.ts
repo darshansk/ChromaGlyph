@@ -31,7 +31,7 @@ export const AGENT_TOOL_SCHEMAS: AgentToolDeclaration[] = [
         shader: {
           type: 'string',
           description: 'Procedural ASCII shader to render.',
-          enum: ['plasma', 'torus3d', 'cube3d', 'rain', 'fire', 'ocean', 'galaxy', 'lissajous'],
+          enum: ['plasma', 'torus3d', 'cube3d', 'rain', 'fire', 'ocean', 'galaxy', 'lissajous', 'ditherWaves', 'checkout'],
         },
         palette: {
           type: 'string',

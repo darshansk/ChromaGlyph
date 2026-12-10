@@ -99,7 +99,7 @@ npx tsx bin/chromaglyph.ts --shader galaxy --palette prism --once --format svg >
 │   │   ├── index.ts         # createAsciiEngine, generateFrame, generateSequence
 │   │   ├── agentPresets.ts  # Semantic AgentState presets
 │   │   ├── agentTools.ts    # Function-calling schemas & executeAgentTool
-│   │   ├── shaders.ts       # 8 procedural shaders (plasma, torus3d, cube3d, rain, fire, ocean, galaxy, lissajous)
+│   │   ├── shaders.ts       # 10 procedural shaders (plasma, torus3d, cube3d, rain, fire, ocean, galaxy, lissajous, ditherWaves, checkout)
 │   │   ├── palettes.ts      # 8 curated multi-color palettes + custom stop interpolation
 │   │   ├── exporters.ts     # 24-bit ANSI, TTY cursor-home, SVG, HTML, plain text
 │   │   └── types.ts         # Public TypeScript interfaces

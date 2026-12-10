@@ -245,6 +245,108 @@ function resolveCharset(charsetId, customCharset) {
   }
   return CHARSET_PRESETS.find((c) => c.id === charsetId)?.chars ?? CHARSET_PRESETS[0].chars;
 }
+var BAYER_4X4 = [
+  0,
+  8,
+  2,
+  10,
+  12,
+  4,
+  14,
+  6,
+  3,
+  11,
+  1,
+  9,
+  15,
+  7,
+  13,
+  5
+];
+var BAYER_8X8 = [
+  0,
+  32,
+  8,
+  40,
+  2,
+  34,
+  10,
+  42,
+  48,
+  16,
+  56,
+  24,
+  50,
+  18,
+  58,
+  26,
+  12,
+  44,
+  4,
+  36,
+  14,
+  46,
+  6,
+  38,
+  60,
+  28,
+  52,
+  20,
+  62,
+  30,
+  54,
+  22,
+  3,
+  35,
+  11,
+  43,
+  1,
+  33,
+  9,
+  41,
+  51,
+  19,
+  59,
+  27,
+  49,
+  17,
+  57,
+  25,
+  15,
+  47,
+  7,
+  39,
+  13,
+  45,
+  5,
+  37,
+  63,
+  31,
+  55,
+  23,
+  61,
+  29,
+  53,
+  21
+];
+function bayerThreshold(col, row, size = 8) {
+  if (size === 4) {
+    const x2 = (col % 4 + 4) % 4;
+    const y2 = (row % 4 + 4) % 4;
+    return (BAYER_4X4[y2 * 4 + x2] + 0.5) / 16;
+  }
+  const x = (col % 8 + 8) % 8;
+  const y = (row % 8 + 8) % 8;
+  return (BAYER_8X8[y * 8 + x] + 0.5) / 64;
+}
+function applyOrderedDither(lum, col, row, mode = "none", levels = 4) {
+  if (mode === "none") return lum;
+  const threshold = bayerThreshold(col, row, mode === "bayer4" ? 4 : 8);
+  const steps = Math.max(2, Math.min(6, levels));
+  const scaled = Math.max(0, Math.min(1, lum)) * steps;
+  const quantized = Math.floor(scaled + threshold) / steps;
+  return Math.max(0, Math.min(1, quantized));
+}
 
 // src/core/exporters.ts
 function exportGridToPlainText(grid) {
@@ -420,9 +522,13 @@ function applyContrast(val, contrast) {
   const centered = (val - 0.5) * contrast + 0.5;
   return Math.max(0, Math.min(1, centered));
 }
-function pickChar(lum, charset) {
-  if (lum <= 0.03) return charset[0] || " ";
-  const idx = Math.min(charset.length - 1, Math.max(0, Math.floor(lum * (charset.length - 1e-3))));
+function pickChar(lum, charset, col = 0, row = 0, ditherMode = "none") {
+  const effectiveLum = ditherMode !== "none" ? applyOrderedDither(lum, col, row, ditherMode, Math.max(2, charset.length - 1)) : lum;
+  if (effectiveLum <= 0.03) return charset[0] || " ";
+  const idx = Math.min(
+    charset.length - 1,
+    Math.max(0, Math.floor(effectiveLum * (charset.length - 1e-3)))
+  );
   return charset[idx];
 }
 var DEFAULT_POINTER = { x: 0.5, y: 0.5, active: false, down: false, pulse: 0 };
@@ -430,6 +536,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
   const { cols: cols2, rows: rows2 } = settings;
   const stops = resolvePaletteStops(settings.paletteId, settings.customStops);
   const charset = resolveCharset(settings.charsetId, settings.customCharset);
+  const ditherMode = settings.ditherMode ?? "none";
   const t = time * settings.speed;
   const scale = settings.scale;
   const contrast = settings.contrast;
@@ -460,9 +567,455 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
         let lum = (v1 + v2 + v3 + v4) / 8 + 0.5 + pointerForce(nx, ny);
         lum = applyContrast(lum, contrast);
         cells[r * cols2 + c] = {
-          char: pickChar(lum, charset),
-          fg: mapColor(lum, nx, ny, t, settings, stops)
+          char: pickChar(lum, charset, c, r, ditherMode),
+          fg: mapColor(
+            ditherMode !== "none" ? applyOrderedDither(lum, c, r, ditherMode, 5) : lum,
+            nx,
+            ny,
+            t,
+            settings,
+            stops
+          )
         };
+      }
+    }
+    return { cols: cols2, rows: rows2, cells };
+  }
+  if (shaderId === "ditherWaves" || shaderId === "checkout") {
+    const activeDither = ditherMode === "bayer4" ? "bayer4" : "bayer8";
+    const isCheckout = shaderId === "checkout";
+    const hash2 = (ix, iy) => {
+      const n = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453123;
+      return n - Math.floor(n);
+    };
+    const valueNoise = (x, y) => {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = x - ix;
+      const fy = y - iy;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uy = fy * fy * (3 - 2 * fy);
+      const a = hash2(ix, iy);
+      const b = hash2(ix + 1, iy);
+      const c = hash2(ix, iy + 1);
+      const d = hash2(ix + 1, iy + 1);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    };
+    const fbm = (x, y) => {
+      let value = 0;
+      let amp = 0.5;
+      let freqX = x;
+      let freqY = y;
+      for (let i = 0; i < 4; i++) {
+        value += amp * valueNoise(freqX, freqY);
+        const rx = freqX * 1.6 - freqY * 1.2;
+        const ry = freqX * 1.2 + freqY * 1.6;
+        freqX = rx;
+        freqY = ry;
+        amp *= 0.5;
+      }
+      return value;
+    };
+    const chromaticWaveColor = (lum, nx, ny, phase, edgeBias = 0) => {
+      if (settings.colorMapping !== "luminance") {
+        return mapColor(lum, nx, ny, t, settings, stops);
+      }
+      const palRgb = samplePalette(stops, Math.min(1, lum * 1.08), settings.hueShift);
+      const dispHue = ((phase * 140 + nx * 160 - ny * 110 + edgeBias * 110 + t * 38 + settings.hueShift) % 360 + 360) % 360;
+      const dispLight = Math.max(0.28, Math.min(0.92, 0.34 + lum * 0.56));
+      const dispRgb = hslToRgb(dispHue, 0.9, dispLight);
+      const whiteMix = Math.max(0, (lum - 0.76) / 0.24);
+      const dispWeight = 0.42 + Math.min(0.25, Math.abs(edgeBias) * 0.22);
+      const r = palRgb.r * (1 - dispWeight) + dispRgb.r * dispWeight + (255 - palRgb.r) * whiteMix * 0.55;
+      const g = palRgb.g * (1 - dispWeight) + dispRgb.g * dispWeight + (255 - palRgb.g) * whiteMix * 0.55;
+      const b = palRgb.b * (1 - dispWeight) + dispRgb.b * dispWeight + (255 - palRgb.b) * whiteMix * 0.55;
+      return rgbToHex(r, g, b);
+    };
+    if (!isCheckout) {
+      for (let r = 0; r < rows2; r++) {
+        const ny = r / Math.max(1, rows2 - 1);
+        for (let c = 0; c < cols2; c++) {
+          const nx = c / Math.max(1, cols2 - 1);
+          const px = (nx - 0.5) * 3.1 * aspect * scale;
+          const py = (ny - 0.5) * 3.1 * scale;
+          const qx = fbm(px + t * 0.24, py - t * 0.16);
+          const qy = fbm(px + 5.2 - t * 0.18, py + 1.3 + t * 0.22);
+          const warp = fbm(px + 2.3 * qx + t * 0.34, py + 2.3 * qy - t * 0.14);
+          const w1 = Math.sin(px * 1.45 - py * 1.05 + warp * 4.4 - t * 1.45);
+          const w2 = Math.sin(px * 0.75 + py * 1.65 - warp * 2.8 - t * 0.95);
+          const rawField = 0.46 + 0.32 * w1 + 0.22 * w2 + (warp - 0.5) * 0.52 + pointerForce(nx, ny) * 0.45;
+          let lum = Math.max(0, Math.min(1, (rawField - 0.34) / 0.66));
+          lum = applyContrast(lum, contrast);
+          const dithered = applyOrderedDither(lum, c, r, activeDither, 4);
+          if (dithered <= 0.04) {
+            cells[r * cols2 + c] = {
+              char: " ",
+              fg: stops[0] || "#0f172a"
+            };
+          } else {
+            cells[r * cols2 + c] = {
+              char: pickChar(dithered, charset),
+              fg: chromaticWaveColor(dithered, nx, ny, warp + w1 * 0.35)
+            };
+          }
+        }
+      }
+      return { cols: cols2, rows: rows2, cells };
+    }
+    const darkBg = settings.bgColor || "#07090e";
+    const emptyFg = stops[0] || "#0f172a";
+    for (let i = 0; i < cols2 * rows2; i++) {
+      cells[i] = { char: " ", fg: emptyFg };
+    }
+    const cycle = t % 4.2 / 4.2;
+    const isPreSubmit = cycle < 0.16;
+    const isSweeping = cycle >= 0.16 && cycle < 0.72;
+    const isSettled = cycle >= 0.72;
+    const sweepProgress = isSweeping ? (cycle - 0.16) / 0.56 : isSettled ? 1.2 : -0.2;
+    const waveCenter = -0.24 + sweepProgress * 1.52;
+    if (cols2 < 30 || rows2 < 11) {
+      for (let r = 0; r < rows2; r++) {
+        const ny = r / Math.max(1, rows2 - 1);
+        for (let c = 0; c < cols2; c++) {
+          const nx = c / Math.max(1, cols2 - 1);
+          const diag = (1 - ny) * 0.78 + nx * 0.22;
+          const dist = diag - waveCenter;
+          const env = isSweeping ? Math.exp(-Math.pow(dist * 5, 2)) : 0;
+          const dithered = applyOrderedDither(env, c, r, activeDither, 4);
+          if (dithered > 0.05) {
+            cells[r * cols2 + c] = {
+              char: pickChar(dithered, charset),
+              fg: chromaticWaveColor(dithered, nx, ny, diag, dist * 4),
+              bg: darkBg
+            };
+          }
+        }
+      }
+      return { cols: cols2, rows: rows2, cells };
+    }
+    const cardW = Math.min(cols2 - 4, Math.min(54, Math.max(32, Math.round(cols2 * 0.64))));
+    const cardH = Math.min(rows2 - 2, Math.min(17, Math.max(11, Math.round(rows2 * 0.68))));
+    const left = Math.floor((cols2 - cardW) / 2);
+    const top = Math.floor((rows2 - cardH) / 2);
+    const innerW = cardW - 4;
+    const formGrid = new Array(cardW * cardH);
+    const paidGrid = new Array(cardW * cardH);
+    for (let i = 0; i < cardW * cardH; i++) {
+      formGrid[i] = { char: " ", fg: "#e2e8f0" };
+      paidGrid[i] = { char: " ", fg: "#e2e8f0" };
+    }
+    const putCardText = (buf, rowOffset, colOffset, text, fg) => {
+      if (rowOffset <= 0 || rowOffset >= cardH - 1) return;
+      for (let i = 0; i < text.length; i++) {
+        const cc = colOffset + i;
+        if (cc <= 0 || cc >= cardW - 1) continue;
+        buf[rowOffset * cardW + cc] = { char: text[i], fg };
+      }
+    };
+    const putCentered = (buf, rowOffset, text, fg) => {
+      const colOffset = Math.max(2, Math.floor((cardW - text.length) / 2));
+      putCardText(buf, rowOffset, colOffset, text, fg);
+    };
+    const scenario = settings.checkoutScenario ?? "payment";
+    const SCENARIOS = {
+      payment: {
+        preHeader: "CHROMA CHECKOUT",
+        readyStatus: "READY",
+        activeStatus: "AUTHORIZING",
+        preAccent: "#38bdf8",
+        activeAccent: "#22d3ee",
+        preTitle: "ChromaGlyph Studio Pro",
+        preSub: "Annual license \xB7 CLI + Agent SDK",
+        row1Label: "Method",
+        row1Val: "VISA \u2022\u2022\u2022\u2022 4242",
+        row2Label: "Amount",
+        row2Val: "$24.00 USD",
+        ctaReady: "Confirm & Pay  $24.00",
+        ctaActive: "Authorizing Payment...",
+        compactSub: "VISA \u2022\u2022\u2022\u2022 4242 \xB7 $24.00",
+        paidHeader: "\u2713 CHROMA CHECKOUT",
+        paidBadge: "LIVE \xB7 PAID",
+        paidAccent: "#34d399",
+        paidLight: "#6ee7b7",
+        paidBorder: "#10b981",
+        paidDivider: "#14332b",
+        paidTitle: "Payment Confirmed",
+        paidSub: "Order #0428 \xB7 Receipt dispatched",
+        paidRow1Label: "Status",
+        paidRow1Val: "AUTHORIZED",
+        paidRow2Label: "Total Paid",
+        paidRow2Val: "$24.00 USD",
+        paidCta: "\u2713  Payment Complete \xB7 Receipt",
+        compactPaidTitle: "[ \u2713 ]  PAYMENT CONFIRMED",
+        compactPaidSub: "Order #0428 \xB7 $24.00 USD",
+        sweepWeights: [0.78, 0.22]
+      },
+      deploy: {
+        preHeader: "EDGE DEPLOY",
+        readyStatus: "STAGED",
+        activeStatus: "DEPLOYING",
+        preAccent: "#a78bfa",
+        activeAccent: "#38bdf8",
+        preTitle: "Release v2.4.0 -> Production",
+        preSub: "14 commits merged \xB7 acme-web",
+        row1Label: "Checks",
+        row1Val: "24 / 24 passed",
+        row2Label: "Targets",
+        row2Val: "38 edge regions",
+        ctaReady: "Deploy v2.4.0 to Prod",
+        ctaActive: "Pushing 38 Edge Nodes...",
+        compactSub: "14 commits \xB7 24/24 checks",
+        paidHeader: "\u2713 EDGE DEPLOY",
+        paidBadge: "LIVE \xB7 100%",
+        paidAccent: "#22d3ee",
+        paidLight: "#67e8f9",
+        paidBorder: "#06b6d4",
+        paidDivider: "#163342",
+        paidTitle: "v2.4.0 Is Live in Prod",
+        paidSub: "Rollout finished in 18.4s",
+        paidRow1Label: "Traffic",
+        paidRow1Val: "100% routed",
+        paidRow2Label: "Rollback",
+        paidRow2Val: "Ready (1-click)",
+        paidCta: "\u2713  Open Live Production",
+        compactPaidTitle: "[ \u2713 ]  RELEASE LIVE 100%",
+        compactPaidSub: "v2.4.0 \xB7 38 regions active",
+        sweepWeights: [0.92, 0.08]
+      },
+      boarding: {
+        preHeader: "CHROMA AIR \xB7 CG-408",
+        readyStatus: "CHECK-IN",
+        activeStatus: "ISSUING",
+        preAccent: "#fbbf24",
+        activeAccent: "#fde047",
+        preTitle: "San Francisco -> Tokyo",
+        preSub: "Passenger: A. Rivera \xB7 Window",
+        row1Label: "Gate / Seat",
+        row1Val: "Gate B12 \xB7 14A",
+        row2Label: "Boarding",
+        row2Val: "08:05 \xB7 Group 3",
+        ctaReady: "Issue Boarding Pass",
+        ctaActive: "Confirming Seat 14A...",
+        compactSub: "SFO -> NRT \xB7 Seat 14A",
+        paidHeader: "\u2713 BOARDING PASS",
+        paidBadge: "GATE B12",
+        paidAccent: "#fbbf24",
+        paidLight: "#fde68a",
+        paidBorder: "#f59e0b",
+        paidDivider: "#3b2809",
+        paidTitle: "SFO -> NRT \xB7 Cleared",
+        paidSub: "Gate B12 opens 08:05 \xB7 Group 3",
+        paidRow1Label: "Passenger",
+        paidRow1Val: "A. Rivera \xB7 14A",
+        paidRow2Label: "Status",
+        paidRow2Val: "CONFIRMED \xB7 OK",
+        paidCta: "\u2713  Boarding Pass \xB7 In Wallet",
+        compactPaidTitle: "[ \u2713 ]  BOARDING CONFIRMED",
+        compactPaidSub: "Gate B12 \xB7 Seat 14A",
+        sweepWeights: [0.64, 0.36]
+      },
+      provision: {
+        preHeader: "CLOUD VAULT \xB7 HSM",
+        readyStatus: "PENDING",
+        activeStatus: "MINTING",
+        preAccent: "#fb7185",
+        activeAccent: "#f97316",
+        preTitle: "Provision Production Key",
+        preSub: "Scope: agents:write frames:read",
+        row1Label: "Cluster",
+        row1Val: "us-east-1 \xB7 HSM",
+        row2Label: "Rate Limit",
+        row2Val: "100k req / min",
+        ctaReady: "Generate Scoped Key",
+        ctaActive: "Minting Encrypted Secret...",
+        compactSub: "us-east-1 \xB7 100k req/min",
+        paidHeader: "\u2713 CLOUD VAULT",
+        paidBadge: "ACTIVE \xB7 TLS",
+        paidAccent: "#fb7185",
+        paidLight: "#fda4af",
+        paidBorder: "#f43f5e",
+        paidDivider: "#3d131f",
+        paidTitle: "API Key Provisioned",
+        paidSub: "cg_live_98f2...41a9 (HSM)",
+        paidRow1Label: "Cluster",
+        paidRow1Val: "us-east-1 \xB7 HSM",
+        paidRow2Label: "Status",
+        paidRow2Val: "ACTIVE \xB7 READY",
+        paidCta: "\u2713  Copy Secret & Continue",
+        compactPaidTitle: "[ \u2713 ]  KEY PROVISIONED",
+        compactPaidSub: "cg_live_98f2...41a9",
+        sweepWeights: [0.46, 0.54]
+      }
+    };
+    const copy = SCENARIOS[scenario];
+    const spinners = ["\u25D0", "\u25D3", "\u25D1", "\u25D2"];
+    const spin = spinners[Math.floor(t * 10) % spinners.length];
+    const headerStatus = isPreSubmit ? copy.readyStatus : copy.activeStatus;
+    const formHeaderLeft = `${spin} ${copy.preHeader}`;
+    putCardText(formGrid, 1, 2, formHeaderLeft, copy.preAccent);
+    if (innerW > formHeaderLeft.length + headerStatus.length + 2) {
+      putCardText(
+        formGrid,
+        1,
+        cardW - 2 - headerStatus.length,
+        headerStatus,
+        isPreSubmit ? "#94a3b8" : copy.activeAccent
+      );
+    }
+    putCardText(formGrid, 2, 2, "\u2500".repeat(innerW), "#1e293b");
+    putCardText(paidGrid, 1, 2, copy.paidHeader, copy.paidAccent);
+    if (innerW > copy.paidHeader.length + copy.paidBadge.length + 2) {
+      putCardText(paidGrid, 1, cardW - 2 - copy.paidBadge.length, copy.paidBadge, copy.paidLight);
+    }
+    putCardText(paidGrid, 2, 2, "\u2500".repeat(innerW), copy.paidDivider);
+    if (cardH >= 15 && cardW >= 44) {
+      putCardText(formGrid, 4, 3, copy.preTitle, "#f8fafc");
+      putCardText(formGrid, 5, 3, copy.preSub, "#64748b");
+      putCardText(formGrid, 7, 3, copy.row1Label, "#64748b");
+      putCardText(
+        formGrid,
+        7,
+        Math.max(15, cardW - 3 - copy.row1Val.length),
+        copy.row1Val,
+        "#cbd5e1"
+      );
+      putCardText(formGrid, 8, 3, copy.row2Label, "#64748b");
+      putCardText(
+        formGrid,
+        8,
+        Math.max(15, cardW - 3 - copy.row2Val.length),
+        copy.row2Val,
+        "#f8fafc"
+      );
+      const btnW = Math.min(innerW - 2, 36);
+      const btnLeft = Math.floor((cardW - btnW) / 2);
+      const pressActive = cycle >= 0.1 && cycle < 0.25;
+      const btnBorderFg = pressActive ? copy.activeAccent : "#334155";
+      const btnTextFg = pressActive ? "#f8fafc" : "#cbd5e1";
+      putCardText(formGrid, cardH - 5, btnLeft, `\u256D${"\u2500".repeat(btnW - 2)}\u256E`, btnBorderFg);
+      const btnMid = isPreSubmit ? copy.ctaReady : copy.ctaActive;
+      const padL = Math.max(0, Math.floor((btnW - 2 - btnMid.length) / 2));
+      const padR = Math.max(0, btnW - 2 - btnMid.length - padL);
+      putCardText(
+        formGrid,
+        cardH - 4,
+        btnLeft,
+        `\u2502${" ".repeat(padL)}${btnMid}${" ".repeat(padR)}\u2502`,
+        btnTextFg
+      );
+      putCardText(formGrid, cardH - 3, btnLeft, `\u2570${"\u2500".repeat(btnW - 2)}\u256F`, btnBorderFg);
+      putCardText(paidGrid, 4, 3, copy.paidTitle, "#f8fafc");
+      putCardText(paidGrid, 5, 3, copy.paidSub, copy.paidLight);
+      putCardText(paidGrid, 7, 3, copy.paidRow1Label, "#64748b");
+      putCardText(
+        paidGrid,
+        7,
+        Math.max(15, cardW - 3 - copy.paidRow1Val.length),
+        copy.paidRow1Val,
+        copy.paidAccent
+      );
+      putCardText(paidGrid, 8, 3, copy.paidRow2Label, "#64748b");
+      putCardText(
+        paidGrid,
+        8,
+        Math.max(15, cardW - 3 - copy.paidRow2Val.length),
+        copy.paidRow2Val,
+        "#f8fafc"
+      );
+      putCardText(paidGrid, cardH - 5, btnLeft, `\u256D${"\u2500".repeat(btnW - 2)}\u256E`, copy.paidBorder);
+      const pPadL = Math.max(0, Math.floor((btnW - 2 - copy.paidCta.length) / 2));
+      const pPadR = Math.max(0, btnW - 2 - copy.paidCta.length - pPadL);
+      putCardText(
+        paidGrid,
+        cardH - 4,
+        btnLeft,
+        `\u2502${" ".repeat(pPadL)}${copy.paidCta}${" ".repeat(pPadR)}\u2502`,
+        copy.paidLight
+      );
+      putCardText(paidGrid, cardH - 3, btnLeft, `\u2570${"\u2500".repeat(btnW - 2)}\u256F`, copy.paidBorder);
+    } else {
+      const mid = Math.floor(cardH / 2);
+      putCardText(formGrid, Math.max(3, mid - 1), 2, copy.preTitle, "#f8fafc");
+      putCardText(formGrid, mid, 2, copy.compactSub, "#94a3b8");
+      putCentered(
+        formGrid,
+        cardH - 2,
+        `[ ${isPreSubmit ? copy.ctaReady : copy.ctaActive} ]`,
+        copy.preAccent
+      );
+      putCentered(paidGrid, Math.max(3, mid - 1), copy.compactPaidTitle, copy.paidAccent);
+      putCentered(paidGrid, mid + 1, copy.compactPaidSub, "#e2e8f0");
+      putCentered(paidGrid, cardH - 2, copy.paidSub, copy.paidLight);
+    }
+    const [wY, wX] = copy.sweepWeights;
+    for (let rr = top; rr < top + cardH; rr++) {
+      for (let cc = left; cc < left + cardW; cc++) {
+        const localR = rr - top;
+        const localC = cc - left;
+        const isTop = localR === 0;
+        const isBottom = localR === cardH - 1;
+        const isLeft = localC === 0;
+        const isRight = localC === cardW - 1;
+        const lx = localC / Math.max(1, cardW - 1);
+        const ly = localR / Math.max(1, cardH - 1);
+        const diag = (1 - ly) * wY + lx * wX;
+        const warp = fbm(lx * 3.4 + t * 0.75, ly * 3.4 - t * 0.55);
+        const ripple = (warp - 0.5) * 0.2 + Math.sin(lx * 8 + t * 3.1) * 0.045 + pointerForce(cc / Math.max(1, cols2 - 1), rr / Math.max(1, rows2 - 1)) * 0.2;
+        const delta2 = diag + ripple - waveCenter;
+        if (isTop || isBottom || isLeft || isRight) {
+          let ch = "\u2500";
+          if (isTop && isLeft) ch = "\u256D";
+          else if (isTop && isRight) ch = "\u256E";
+          else if (isBottom && isLeft) ch = "\u2570";
+          else if (isBottom && isRight) ch = "\u256F";
+          else if (isLeft || isRight) ch = "\u2502";
+          let borderColor = "#334155";
+          if (isSettled) {
+            borderColor = copy.paidBorder;
+          } else if (isSweeping && Math.abs(delta2) < 0.22) {
+            const crest = Math.max(0.45, 1 - Math.abs(delta2) / 0.22);
+            borderColor = chromaticWaveColor(crest, lx, ly, warp, delta2 * 5);
+          } else if (delta2 < 0 && !isPreSubmit) {
+            borderColor = copy.paidBorder;
+          } else if (isPreSubmit && cycle >= 0.09) {
+            borderColor = copy.preAccent;
+          }
+          cells[rr * cols2 + cc] = { char: ch, fg: borderColor, bg: darkBg };
+          continue;
+        }
+        const idx = localR * cardW + localC;
+        const baseCell = delta2 < 0 && !isPreSubmit ? paidGrid[idx] : formGrid[idx];
+        if (!isSweeping) {
+          cells[rr * cols2 + cc] = { char: baseCell.char, fg: baseCell.fg, bg: darkBg };
+          continue;
+        }
+        const absDelta = Math.abs(delta2);
+        if (absDelta < 0.3) {
+          const envelope = Math.exp(-Math.pow(delta2 * 5.1, 2));
+          const harmonic = 0.5 + 0.5 * Math.sin(delta2 * 24 - t * 6.5 + warp * 5);
+          const grain = fbm(lx * 6.2 - t * 1.1, ly * 6.2 + t * 0.9);
+          let waveLum = envelope * (0.48 + 0.34 * harmonic + 0.24 * grain);
+          waveLum = applyContrast(waveLum, contrast * 1.12);
+          const dithered = applyOrderedDither(waveLum, cc, rr, activeDither, 4);
+          if (dithered > 0.05) {
+            const glyph = dithered >= 0.88 && (localC + localR) % 3 === 0 ? pickChar(1, charset) : pickChar(dithered, charset);
+            cells[rr * cols2 + cc] = {
+              char: glyph,
+              fg: chromaticWaveColor(dithered, lx, ly, warp + harmonic * 0.4, delta2 * 5.5),
+              bg: darkBg
+            };
+            continue;
+          }
+          if (absDelta < 0.14 && baseCell.char !== " ") {
+            cells[rr * cols2 + cc] = {
+              char: baseCell.char,
+              fg: delta2 < 0 ? copy.paidDivider : "#1e293b",
+              bg: darkBg
+            };
+            continue;
+          }
+        }
+        cells[rr * cols2 + cc] = { char: baseCell.char, fg: baseCell.fg, bg: darkBg };
       }
     }
     return { cols: cols2, rows: rows2, cells };
@@ -477,8 +1030,8 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
     const cosB = Math.cos(B), sinB = Math.sin(B);
     const R1 = 1;
     const R2 = 2.15;
-    const K2 = 5.4 / Math.max(0.5, scale * 0.95);
-    const K1 = Math.min(cols2 * 0.525, rows2) * K2 * 0.34;
+    const K2 = 5.6;
+    const K1 = Math.min(cols2 * 0.525, rows2) * K2 * 0.23 * Math.min(1.45, Math.max(0.5, scale));
     for (let theta = 0; theta < Math.PI * 2; theta += 0.065) {
       const cosT = Math.cos(theta), sinT = Math.sin(theta);
       for (let phi = 0; phi < Math.PI * 2; phi += 0.025) {
@@ -511,7 +1064,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
           if (pForce > 0.14) {
             const lum = Math.min(1, pForce * 1.1);
             cells[idx] = {
-              char: pickChar(lum, charset),
+              char: pickChar(lum, charset, c, r, ditherMode),
               fg: mapColor(lum, nx, ny, t, settings, stops)
             };
           } else {
@@ -521,7 +1074,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
           const lum = applyContrast(lBuffer[idx], contrast);
           const colorVal = settings.colorMapping === "luminance" ? (lum * 0.65 + hBuffer[idx] * 0.35) % 1 : lum;
           cells[idx] = {
-            char: pickChar(lum, charset),
+            char: pickChar(lum, charset, c, r, ditherMode),
             fg: mapColor(colorVal, nx, ny, t, settings, stops)
           };
         }
@@ -586,7 +1139,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
           const pForce = pointerForce(nx, ny);
           if (pForce > 0.14) {
             cells[idx] = {
-              char: pickChar(pForce, charset),
+              char: pickChar(pForce, charset, c, r, ditherMode),
               fg: mapColor(pForce, nx, ny, t, settings, stops)
             };
           } else {
@@ -596,7 +1149,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
           const lum = applyContrast(lBuffer[idx], contrast);
           const colorSample = settings.colorMapping === "luminance" ? Math.min(1, faceBuffer[idx] * 0.55 + lum * 0.45) : lum;
           cells[idx] = {
-            char: pickChar(lum, charset),
+            char: pickChar(lum, charset, c, r, ditherMode),
             fg: mapColor(colorSample, nx, ny, t, settings, stops)
           };
         }
@@ -703,7 +1256,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
         const nx = c / Math.max(1, cols2 - 1);
         const heat = applyContrast(ctx.fireBuffer[r * cols2 + c], contrast);
         cells[r * cols2 + c] = {
-          char: pickChar(heat, charset),
+          char: pickChar(heat, charset, c, r, ditherMode),
           fg: mapColor(heat, nx, ny, t, settings, stops)
         };
       }
@@ -724,8 +1277,15 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
         let lum = (w1 + w2 + w3) / 5.4 + 0.5 + pointerForce(nx, ny);
         lum = applyContrast(lum, contrast);
         cells[r * cols2 + c] = {
-          char: pickChar(lum, charset),
-          fg: mapColor(lum, nx, ny, t, settings, stops)
+          char: pickChar(lum, charset, c, r, ditherMode),
+          fg: mapColor(
+            ditherMode !== "none" ? applyOrderedDither(lum, c, r, ditherMode, 5) : lum,
+            nx,
+            ny,
+            t,
+            settings,
+            stops
+          )
         };
       }
     }
@@ -747,8 +1307,15 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
         let lum = Math.max(0, spiral * 0.5 + 0.35) * Math.exp(-dist * 0.85) + core * 0.85 + twinkle + pointerForce(nx, ny);
         lum = applyContrast(lum, contrast);
         cells[r * cols2 + c] = {
-          char: pickChar(lum, charset),
-          fg: mapColor(lum, nx, ny, t, settings, stops)
+          char: pickChar(lum, charset, c, r, ditherMode),
+          fg: mapColor(
+            ditherMode !== "none" ? applyOrderedDither(lum, c, r, ditherMode, 5) : lum,
+            nx,
+            ny,
+            t,
+            settings,
+            stops
+          )
         };
       }
     }
@@ -791,7 +1358,7 @@ function generateShaderFrame(shaderId, time, dt, settings, pointer = DEFAULT_POI
       const lum = applyContrast(Math.min(1, curveGrid[idx] + pointerForce(nx, ny)), contrast);
       const colorVal = settings.colorMapping === "luminance" ? hueGrid[idx] || lum : lum;
       cells[idx] = {
-        char: pickChar(lum, charset),
+        char: pickChar(lum, charset, c, r, ditherMode),
         fg: mapColor(colorVal, nx, ny, t, settings, stops)
       };
     }
@@ -823,7 +1390,9 @@ function createAsciiEngine(options = {}) {
     cellFillMode: options.cellFillMode ?? "foreground",
     charsetId: options.charsetId ?? preset?.charsetId ?? "standard",
     customCharset: options.customCharset ?? " .:-=+*#%@",
-    bgColor: options.bgColor ?? "#07090e"
+    bgColor: options.bgColor ?? "#07090e",
+    ditherMode: options.ditherMode ?? "none",
+    checkoutScenario: options.checkoutScenario ?? "payment"
   };
   const ctx = createShaderContext();
   const pointer = { x: 0.5, y: 0.5, active: false, down: false, pulse: 0 };
@@ -922,9 +1491,10 @@ Usage:
   npx tsx bin/chromaglyph.ts [options]
 
 Options:
-  --shader <id>      plasma | torus3d | cube3d | rain | fire | ocean | galaxy | lissajous
+  --shader <id>      plasma | torus3d | cube3d | rain | fire | ocean | galaxy | lissajous | ditherWaves | checkout
   --state <state>    idle | thinking | tool_use | streaming | success | error
   --palette <id>     prism | aurora | solar | bioluminescent | infrared | amber | phosphor | monochrome
+  --dither <mode>    none | bayer4 | bayer8
   --cols <n>         Grid columns (default: 64)
   --rows <n>         Grid rows (default: 22)
   --fps <n>          Target FPS (default: 24)
@@ -943,6 +1513,7 @@ var engine = createAsciiEngine({
   shader: typeof args.shader === "string" ? args.shader : void 0,
   agentState,
   paletteId: typeof args.palette === "string" ? args.palette : void 0,
+  ditherMode: args.dither === "bayer4" || args.dither === "bayer8" ? args.dither : void 0,
   cols,
   rows,
   fps,

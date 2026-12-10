@@ -1,5 +1,12 @@
 import { AsciiCell, AsciiGrid, EngineSettings } from '../core/types';
-import { hslToRgb, resolveCharset, resolvePaletteStops, rgbToHex, samplePalette } from '../core/palettes';
+import {
+  applyOrderedDither,
+  hslToRgb,
+  resolveCharset,
+  resolvePaletteStops,
+  rgbToHex,
+  samplePalette,
+} from '../core/palettes';
 
 export interface MediaSourceOptions {
   useOriginalColors: boolean;
@@ -47,6 +54,9 @@ export function convertImageToAsciiGrid(
       let lum = ((0.2126 * rVal + 0.7152 * gVal + 0.0722 * bVal) / 255) * aVal;
       if (options.invertBrightness) lum = 1 - lum;
       lum = Math.max(0, Math.min(1, (lum - 0.5) * settings.contrast + 0.5));
+      if (settings.ditherMode && settings.ditherMode !== 'none') {
+        lum = applyOrderedDither(lum, c, r, settings.ditherMode, Math.max(2, charset.length - 1));
+      }
 
       const charIdx =
         lum <= 0.03

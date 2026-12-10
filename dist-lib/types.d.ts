@@ -1,5 +1,7 @@
 export type StudioMode = 'procedural' | 'sdk' | 'frames' | 'media' | 'library';
-export type ShaderId = 'plasma' | 'torus3d' | 'cube3d' | 'rain' | 'fire' | 'ocean' | 'galaxy' | 'lissajous';
+export type ShaderId = 'plasma' | 'torus3d' | 'cube3d' | 'rain' | 'fire' | 'ocean' | 'galaxy' | 'lissajous' | 'ditherWaves' | 'checkout';
+export type DitherMode = 'none' | 'bayer4' | 'bayer8';
+export type CheckoutScenario = 'payment' | 'deploy' | 'boarding' | 'provision';
 export type AgentState = 'idle' | 'thinking' | 'tool_use' | 'streaming' | 'success' | 'error';
 export type ColorMappingMode = 'luminance' | 'spatial' | 'rainbow' | 'radial' | 'banded';
 export type CellFillMode = 'foreground' | 'tinted-bg' | 'inverted';
@@ -42,6 +44,8 @@ export interface EngineSettings {
     charsetId: string;
     customCharset: string;
     bgColor: string;
+    ditherMode?: DitherMode;
+    checkoutScenario?: CheckoutScenario;
 }
 export interface PointerState {
     x: number;
@@ -87,4 +91,6 @@ export interface AsciiEngineOptions {
     bgColor?: string;
     fontSize?: number;
     label?: string;
+    ditherMode?: DitherMode;
+    checkoutScenario?: CheckoutScenario;
 }

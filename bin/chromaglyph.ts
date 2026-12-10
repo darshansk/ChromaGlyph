@@ -28,9 +28,10 @@ Usage:
   npx tsx bin/chromaglyph.ts [options]
 
 Options:
-  --shader <id>      plasma | torus3d | cube3d | rain | fire | ocean | galaxy | lissajous
+  --shader <id>      plasma | torus3d | cube3d | rain | fire | ocean | galaxy | lissajous | ditherWaves | checkout
   --state <state>    idle | thinking | tool_use | streaming | success | error
   --palette <id>     prism | aurora | solar | bioluminescent | infrared | amber | phosphor | monochrome
+  --dither <mode>    none | bayer4 | bayer8
   --cols <n>         Grid columns (default: 64)
   --rows <n>         Grid rows (default: 22)
   --fps <n>          Target FPS (default: 24)
@@ -55,6 +56,8 @@ const engine = createAsciiEngine({
   shader: typeof args.shader === 'string' ? (args.shader as ShaderId) : undefined,
   agentState,
   paletteId: typeof args.palette === 'string' ? args.palette : undefined,
+  ditherMode:
+    args.dither === 'bayer4' || args.dither === 'bayer8' ? args.dither : undefined,
   cols,
   rows,
   fps,
